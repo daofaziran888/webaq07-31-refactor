@@ -16,14 +16,39 @@ export interface Proof extends ProofInput {
 }
 
 const KEY = 'exam-proof-desk:print-proof-v1'
+export const PROOFS_CHANGED_EVENT = 'exam-proof-desk:proofs-changed'
 
 export function listProofs(): Proof[] {
   const value = localStorage.getItem(KEY)
-  return value ? JSON.parse(value) as Proof[] : []
+  if (!value) return []
+  try {
+    const parsed = JSON.parse(value) as Proof[]
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
+function emitProofsChanged(): void {
+  // 非浏览器环境（如 Node 单测）没有 window，静默跳过。
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(PROOFS_CHANGED_EVENT))
+  }
 }
 
 function saveProofs(proofs: Proof[]): void {
   localStorage.setItem(KEY, JSON.stringify(proofs))
+  emitProofsChanged()
+}
+
+export function getProof(id: string): Proof | undefined {
+  return listProofs().find((entry) => entry.id === id)
+}
+
+/** 生成记录 id；安全上下文用 randomUUID，非安全 HTTP 来源退回随机串。 */
+function newProofId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID()
+  return `p-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
 }
 
 export function registerProof(input: ProofInput): Proof {
@@ -31,7 +56,7 @@ export function registerProof(input: ProofInput): Proof {
     ...input,
     paper: input.paper.trim(),
     number: input.number.trim(),
-    id: crypto.randomUUID(),
+    id: newProofId(),
     status: '待校',
     enteredAt: new Date().toISOString(),
   }
@@ -48,4 +73,30 @@ export function markProof(id: string, status: Exclude<ProofStatus, '待校'>): v
   if (!proof) throw new Error('找不到该份校样')
   proof.status = status
   saveProofs(proofs)
+}
+
+/**
+ * 订阅校样变化：
+ * - 同一窗口内的登记/准印/退回通过自定义事件即时刷新；
+ * - 另一窗口写入 localStorage 会触发 storage 事件；
+ * - 页面重新可见时再读一次，兜底漏事件。
+ * 返回取消订阅函数。
+ */
+export function subscribeProofs(listener: () => void): () => void {
+  if (typeof window === 'undefined') return () => {}
+  const onStorage = (event: StorageEvent): void => {
+    if (event.key === KEY || event.key === null) listener()
+  }
+  const onLocalChange = (): void => listener()
+  const onVisible = (): void => {
+    if (document.visibilityState === 'visible') listener()
+  }
+  window.addEventListener('storage', onStorage)
+  window.addEventListener(PROOFS_CHANGED_EVENT, onLocalChange)
+  document.addEventListener('visibilitychange', onVisible)
+  return () => {
+    window.removeEventListener('storage', onStorage)
+    window.removeEventListener(PROOFS_CHANGED_EVENT, onLocalChange)
+    document.removeEventListener('visibilitychange', onVisible)
+  }
 }

@@ -71,8 +71,26 @@ npm run build
   `frontend/src/domain/<模块>.ts`，共享页面不写业务判断。
 - 想回到初始数据：清掉浏览器里 `exam-proof-desk:entries` 这一项，或调用 `resetModule(模块)`。
 
-## 印制校样与构建交付
+## 印制校样与考生校样印次
 
-在「印制校样」登记试卷号、题号、正文和用途。校样预览保留段落、强调和列表，按题准印或退回。选择签发试卷后，下载的考生校样只包含该卷用途为考生且已准印的题目，内部备注保留在本地工作台。
+在「印制校样」（`/print-proofs`，印务窗口）登记试卷号、题号、正文、用途和内部备注。校样预览保留段落、强调（`em`/`strong`）和列表（`ol`/`ul`/`li`），按题准印或退回；刚登记的题（含待校）立即出现在原预览中，内部备注只在印务窗口核看。
 
-维护人员在 `frontend` 目录执行 `INTERNAL_DEBUG=1 npm run build`，然后执行 `npm run publish-proof -- EDITION-01` 生成一次印次交付。部署只使用 `proof-releases/EDITION-01/public`。同一印次的 `private` 保存构建调试资料和签发回执，应留在维护端。已签发印次目录不会被同名指令覆盖。维护人员可以执行 `npm run locate-proof -- proof-releases/EDITION-01 assets/<脚本名>.js <行号> <列号>`，按签发回执核对脚本和调试资料并定位源码。
+考生校样有两个公开入口，且共用同一次准印决定与同一套清洗渲染（`src/proof/candidate.ts` + `src/proof/content.ts`）：
+
+1. **考生预览**：独立公开页 `frontend/candidate.html`（构建后为 `candidate.html`），也可经路由 `/candidate?paper=<试卷号>` 打开；按当前记录实时渲染，另一窗口撤回准印后刷新即不再包含失效题，绝不借用旧预览。
+2. **实际领件下载**：印务窗口的「下载考生校样」（文件名仍为 `proof-<试卷号>.html`），以及考生预览页的「领取考生校样」。下载内容只包含该卷用途为「考生」且状态为「准印」的题；题号（`第 N 题`）、白名单强调与列表顺序在预览和文件中逐字一致。
+
+两个公开结果都由白名单重建元素生成，源稿上的 `class`/`style`/`id`/`data-*` 等装饰属性、注释、内部备注、状态、校样 id 等内部标记一律不进入预览 DOM 或下载文件。
+
+每次签发都会在本地台账（`exam-proof-desk:proof-editions-v1`）登记一个**印次回执**（编号形如 `YC-YYYYMMDD-XXXX-NN`），保存当时交付题目的不可变快照、事件链，并可下载 `receipt-<印次>.json`。已交出的考生件保持原样：后续撤回或撤换不改写旧印次，凭印次编号可在「印次回执」台（页面内嵌于印制校样页，也可访问 `/receipts?edition=<印次号>`）查回原内容。
+
+当某题签发后被另一窗口退回整题、而同题号替换稿尚未准印时，考务持同一回执试办会得到明确的「先等复核」结论（不能领件）；替换稿准印后可二选一办理：
+
+- **撤换 + 勘误（更正）**：在原预览登记并准印同题号替换稿后，于回执台对原印次办理「出一张更正（勘误）」，生成只含替换题的勘误件（`erratum-<印次>.html`，新印次 `kind=勘误`、`basedOn=原印次`），旧题正文不会混入新件；
+- **旧件只可查回 + 补领整份**：先把原印次转为「只可查回」，等替换稿重新准印确认后，「补领整份」生成包含当前全部准印考生题的新整份（`proof-reissue-<印次>.html`）。
+
+回执试办结论状态码：`wait-review`（等待复核）、`ready-erratum`/`erratum-issued`（可领勘误）、`archive-wait`/`ready-reissue`/`reissue-issued`（归档等待或可补领）、`unchanged`（原印次仍有效，可按当前决定再出件）、`not-found`。跨窗口（同浏览器上下文的多个标签页/窗口）通过 `storage` 事件与同页自定义事件实时同步。
+
+维护人员在 `frontend` 目录执行 `INTERNAL_DEBUG=1 npm run build`，然后执行 `npm run publish-proof -- EDITION-01` 生成一次印次交付。部署只使用 `proof-releases/EDITION-01/public`（其中 `candidate.html` 是考生预览公开入口）。同一印次的 `private` 保存构建调试资料和签发回执，应留在维护端。已签发印次目录不会被同名指令覆盖。维护人员可以执行 `npm run locate-proof -- proof-releases/EDITION-01 assets/<脚本名>.js <行号> <列号>`，按签发回执核对脚本和调试资料并定位源码。
+
+考生校样收拢逻辑配有纯状态机单测：`cd frontend && npm test`（`src/proof/__tests__/proof-workflow.test.ts`，覆盖选择器一致性与回执试办全状态）。
